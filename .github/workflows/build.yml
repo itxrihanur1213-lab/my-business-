@@ -17,6 +17,22 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Locate Project Root
+        id: locate
+        run: |
+          if [ -f "package.json" ]; then
+            echo "dir=." >> "$GITHUB_OUTPUT"
+          else
+            PKG_PATH=$(find . -maxdepth 4 -name "package.json" -not -path "*/node_modules/*" | head -n 1)
+            if [ -z "$PKG_PATH" ]; then
+              echo "::error::package.json পাওয়া যায়নি! আপনি শুধু build.yml দিয়েছেন, পুরো প্রজেক্টের ফাইলগুলো (package.json, src, public, index.html) GitHub রিপোজিটরিতে আপলোড করেননি।"
+              exit 1
+            fi
+            PKG_DIR=$(dirname "$PKG_PATH")
+            echo "Found package.json in: $PKG_DIR"
+            echo "dir=$PKG_DIR" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -29,12 +45,15 @@ jobs:
           java-version: '21'
 
       - name: Install dependencies
+        working-directory: ${{ steps.locate.outputs.dir }}
         run: npm install --legacy-peer-deps
 
       - name: Type-check & Build Web App
+        working-directory: ${{ steps.locate.outputs.dir }}
         run: npm run lint && npm run build
 
       - name: Ensure Capacitor Config Exists
+        working-directory: ${{ steps.locate.outputs.dir }}
         run: |
           if [ ! -f capacitor.config.json ]; then
             cat << 'EOF' > capacitor.config.json
@@ -51,12 +70,14 @@ jobs:
           fi
 
       - name: Install Capacitor 7 & Generate Android Project
+        working-directory: ${{ steps.locate.outputs.dir }}
         run: |
           npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/filesystem@7 @capacitor/share@7
           npx cap add android
           npx cap sync android
 
       - name: Configure Android Permissions for Gallery & Voice
+        working-directory: ${{ steps.locate.outputs.dir }}
         run: |
           python3 - << 'EOF'
           import xml.etree.ElementTree as ET
@@ -84,6 +105,7 @@ jobs:
           EOF
 
       - name: Apply App Icon if Available
+        working-directory: ${{ steps.locate.outputs.dir }}
         run: |
           if [ -f public/pwa-512x512.png ]; then
             for dir in android/app/src/main/res/mipmap-*; do
@@ -92,17 +114,17 @@ jobs:
           fi
 
       - name: Build Debug APK
-        working-directory: android
+        working-directory: ${{ steps.locate.outputs.dir }}/android
         run: chmod +x gradlew && ./gradlew assembleDebug
 
       - name: Upload Web Dist Artifact
         uses: actions/upload-artifact@v4
         with:
           name: note-khata-web-dist
-          path: dist/
+          path: ${{ steps.locate.outputs.dir }}/dist/
 
       - name: Upload Android APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: note-khata-android-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ steps.locate.outputs.dir }}/android/app/build/outputs/apk/debug/app-debug.apk
